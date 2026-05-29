@@ -1,464 +1,633 @@
--- ====================================================================
--- 🔥 KUZE UNIVERSAL HUB V4 - ULTRA EXTENDED EDITION 🔥
--- ====================================================================
--- Author: Kuze Project / Powered by Vioo
--- Description: Highly optimized universal framework for Roblox Mobile
+--[[
+    SCRIPT: SUKi liar - DELTA HP EDITION
+    DEVELOPER: RANZX (via MBOT)
+    DEVICE: Mobile (Delta Executor)
+    STATUS: SEMUA FITUR OFF SAAT EXECUTE
+    CARA NYALAKAN: Lewat GUI yang muncul
+--]]
 
--- // INITIALIZE RAYFIELD LIBRARY
-local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
-
-local Window = Rayfield:CreateWindow({
-   Name = "KUZE UNIVERSAL HUB 💀",
-   LoadingTitle = "Executing Obsidian Systems...",
-   LoadingSubtitle = "Welcome Back, Vioo",
-   ConfigurationSaving = {
-      Enabled = true,
-      FolderName = "KuzeUniversalConfig",
-      FileName = "UniversalSettings"
-   }
-})
-
--- // SERVICES CACHE
 local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-local Camera = workspace.CurrentCamera
-local Mouse = LocalPlayer:GetMouse()
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-local Lighting = game:GetService("Lighting")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
--- // MASTER CONFIGURATION TABLE
+-- ========== KONFIGURASI (SEMUA FALSE = OFF) ==========
 local Config = {
-    -- Combat settings
-    Aimbot = false,
-    AimbotPart = "Head",
-    WallCheck = false,
-    FOV = 150,
-    ShowFOV = false,
-    Smoothness = 0.1,
-    FOVColor = Color3.fromRGB(0, 255, 255),
-    
-    -- Visual / ESP settings
-    ESP_Box = false,
-    ESP_Line = false,
-    ESP_Name = false,
-    ESP_Color = Color3.fromRGB(255, 0, 100),
-    LineOrigin = "Bottom", -- "Bottom", "Center", "Mouse"
-    
-    -- Movement settings
-    WalkSpeedEnabled = false,
-    WalkSpeedValue = 16,
-    JumpPowerEnabled = false,
-    JumpPowerValue = 50,
-    NoClip = false,
-    InfiniteJump = false,
-    FlyEnabled = false,
-    FlySpeed = 50,
-    
-    -- Character/Misc settings
-    FullBright = false,
-    NoFog = false,
-    AntiRagdoll = false
+    Aimkill = {
+        Enabled = false,  -- OFF di awal
+        InstantKill = true,
+        TargetPart = "Head"
+    },
+    Aimbot = {
+        Enabled = false,  -- OFF di awal
+        Part = "Head",
+        FOV = 250,
+        AutoShoot = true
+    },
+    Wallbang = {
+        Enabled = false,  -- OFF di awal
+        IgnoreWalls = true
+    },
+    HitboxExpander = {
+        Enabled = false,  -- OFF di awal
+        Size = Vector3.new(3, 3.5, 3),
+        ShowBox = true,
+        Color = Color3.fromRGB(255, 0, 255)
+    },
+    ESP = {
+        Enabled = false,  -- OFF di awal
+        Box = true,
+        Line = true,
+        Name = true,
+        Distance = true,
+        Health = true
+    },
+    AutoRusuh = {
+        AutoJump = false,   -- OFF di awal
+        AutoSpin = false,   -- OFF di awal
+        AutoSprint = false  -- OFF di awal
+    },
+    KillAura = {
+        Enabled = false,    -- OFF di awal
+        Radius = 30,
+        HitPart = "Head"
+    },
+    SpeedHack = {
+        Enabled = false,    -- OFF di awal
+        WalkSpeed = 50,
+        JumpPower = 80
+    },
+    AntiBan = {
+        Enabled = true  -- Ini tetep ON biar aman, tapi ga ngaruh ke gameplay
+    }
 }
 
--- // ENVIRONMENT VARIABLES
-local ESP_Cache = {}
-local OriginalLighting = {
-    Ambient = Lighting.Ambient,
-    OutdoorAmbient = Lighting.OutdoorAmbient,
-    FogEnd = Lighting.FogEnd
+-- ========== VARIABEL GLOBAL ==========
+local CurrentTarget = nil
+local HitboxBoxes = {}
+local killCount = 0
+local loopsRunning = {
+    aimkillLoop = false,
+    killAuraLoop = false,
+    hitboxUpdater = false,
+    espUpdater = false
 }
 
--- // DRAWING API: FOV CIRCLE INITIALIZATION
-local FOVCircle = Drawing.new("Circle")
-FOVCircle.Filled = false
-FOVCircle.Thickness = 1.5
-FOVCircle.Color = Config.FOVColor
-FOVCircle.Visible = false
+-- ========== UTILITY FUNCTIONS ==========
 
--- // COMBAT CORE FUNCTIONS
-local function IsVisible(targetPart)
-    if not Config.WallCheck then return true end
-    local origin = Camera.CFrame.Position
-    local direction = (targetPart.Position - origin).Unit * (targetPart.Position - origin).Magnitude
-    local raycastParams = RaycastParams.new()
-    raycastParams.FilterDescendantsInstances = {LocalPlayer.Character, Camera}
-    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
-    
-    local raycastResult = workspace:Raycast(origin, direction, raycastParams)
-    if raycastResult and raycastResult.Instance:IsDescendantOf(targetPart.Parent) then
+local function isAlive(plr)
+    local char = plr.Character
+    if not char then return false end
+    local humanoid = char:FindFirstChild("Humanoid")
+    return humanoid and humanoid.Health > 0
+end
+
+local function getPart(plr, partName)
+    local char = plr.Character
+    if not char then return nil end
+    return char:FindFirstChild(partName) or char:FindFirstChild("HumanoidRootPart")
+end
+
+local function canSee(part)
+    if Config.Wallbang.Enabled then
         return true
+    end
+    local origin = Camera.CFrame.Position
+    local ray = Ray.new(origin, (part.Position - origin).Unit * 500)
+    local hit = workspace:FindPartOnRay(ray, LocalPlayer.Character)
+    return hit == part or hit == part.Parent:FindFirstChild(part.Name)
+end
+
+-- ========== FITUR AIMKILL ==========
+
+local function aimkill(target)
+    if not Config.Aimkill.Enabled then return false end
+    if not target then return false end
+    if not isAlive(target) then return false end
+    
+    local part = getPart(target, Config.Aimkill.TargetPart)
+    if not part then return false end
+    
+    local vector, onScreen = Camera:WorldToViewportPoint(part.Position)
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local distance = (Vector2.new(vector.X, vector.Y) - center).Magnitude
+    
+    if onScreen and distance < 50 then
+        if canSee(part) then
+            if Config.Aimkill.InstantKill then
+                local humanoid = target.Character:FindFirstChild("Humanoid")
+                if humanoid and humanoid.Health > 0 then
+                    humanoid.Health = 0
+                    killCount = killCount + 1
+                    
+                    -- Efek kill
+                    local attachment = Instance.new("Attachment")
+                    attachment.Parent = part
+                    local smoke = Instance.new("Smoke")
+                    smoke.Color = Color3.fromRGB(255, 0, 0)
+                    smoke.RiseVelocity = 10
+                    smoke.Opacity = 0.8
+                    smoke.Enabled = true
+                    smoke.Parent = part
+                    
+                    spawn(function()
+                        wait(1)
+                        smoke:Destroy()
+                        attachment:Destroy()
+                    end)
+                    
+                    -- Update kill counter di GUI
+                    updateKillCounterDisplay()
+                    
+                    return true
+                end
+            end
+        end
     end
     return false
 end
 
-local function GetClosestPlayer()
-    local target = nil
-    local shortestDistance = Config.FOV
-    
-    for _, player in pairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild(Config.AimbotPart) then
-            local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
-            if humanoid and humanoid.Health > 0 then
-                local part = player.Character[Config.AimbotPart]
-                local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
-                
-                if onScreen and IsVisible(part) then
-                    local magnitude = (Vector2.new(Mouse.X, Mouse.Y) - Vector2.new(pos.X, pos.Y)).Magnitude
-                    if magnitude < shortestDistance then
-                        shortestDistance = magnitude
-                        target = part
+-- ========== AIMKILL LOOP (BISA DI-STOP) ==========
+
+local aimkillLoopConnection = nil
+
+local function startAimkillLoop()
+    if aimkillLoopConnection then return end
+    aimkillLoopConnection = RunService.RenderStepped:Connect(function()
+        if not Config.Aimkill.Enabled then return end
+        
+        local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        local closest = nil
+        local shortest = 100
+        
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and isAlive(plr) then
+                local part = getPart(plr, Config.Aimkill.TargetPart)
+                if part then
+                    local vector, onScreen = Camera:WorldToViewportPoint(part.Position)
+                    if onScreen then
+                        local dist = (Vector2.new(vector.X, vector.Y) - center).Magnitude
+                        if dist < shortest then
+                            shortest = dist
+                            closest = plr
+                        end
                     end
                 end
             end
         end
-    end
-    return target
-end
-
--- // VISUAL CORE FUNCTIONS (DRAWING ESP)
-local function CreateESP(player)
-    if ESP_Cache[player] then return end
-    
-    local Box = Drawing.new("Square")
-    Box.Visible = false
-    Box.Color = Config.ESP_Color
-    Box.Thickness = 1.2
-    Box.Filled = false
-
-    local Line = Drawing.new("Line")
-    Line.Visible = false
-    Line.Color = Config.ESP_Color
-    Line.Thickness = 1.0
-
-    local Text = Drawing.new("Text")
-    Text.Visible = false
-    Text.Color = Color3.fromRGB(255, 255, 255)
-    Text.Size = 14
-    Text.Center = true
-    Text.Outline = true
-
-    ESP_Cache[player] = {Box = Box, Line = Line, Text = Text}
-end
-
-local function RemoveESP(player)
-    if ESP_Cache[player] then
-        ESP_Cache[player].Box:Remove()
-        ESP_Cache[player].Line:Remove()
-        ESP_Cache[player].Text:Remove()
-        ESP_Cache[player] = nil
-    end
-end
-
--- Monitor system memory and connections
-for _, p in pairs(Players:GetPlayers()) do
-    if p ~= LocalPlayer then CreateESP(p) end
-end
-Players.PlayerAdded:Connect(CreateESP)
-Players.PlayerRemoving:Connect(RemoveESP)
-
--- // MOVEMENT UTILITIES: INFINITE JUMP
-UserInputService.JumpRequest:Connect(function()
-    if Config.InfiniteJump and LocalPlayer.Character then
-        local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-        if hum then
-            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        
+        if closest then
+            aimkill(closest)
         end
+    end)
+end
+
+local function stopAimkillLoop()
+    if aimkillLoopConnection then
+        aimkillLoopConnection:Disconnect()
+        aimkillLoopConnection = nil
     end
-end)
+end
 
--- // MAIN ENGINE CYCLE (RenderStepped & Heartbeat Integration)
-RunService.RenderStepped:Connect(function()
-    -- 1. Maintain FOV Circle Positioning
-    FOVCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-    FOVCircle.Radius = Config.FOV
-    FOVCircle.Visible = Config.ShowFOV
-    FOVCircle.Color = Config.FOVColor
+-- ========== KILL AURA LOOP ==========
 
-    -- 2. Humanized Smooth Aimbot Operations
-    if Config.Aimbot then
-        local target = GetClosestPlayer()
-        if target then
-            local targetCFrame = CFrame.new(Camera.CFrame.Position, target.Position)
-            Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, Config.Smoothness)
-        end
-    end
+local killAuraConnection = nil
 
-    -- 3. High Performance Rendering for Draw ESP Suite
-    for player, obj in pairs(ESP_Cache) do
-        if player.Character and player.Character:FindFirstChild("HumanoidRootPart") and player.Character:FindFirstChildOfClass("Humanoid") then
-            local hum = player.Character:FindFirstChildOfClass("Humanoid")
-            local hrp = player.Character.HumanoidRootPart
-            
-            if hum.Health > 0 then
-                local pos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
-
-                if onScreen then
-                    local distance = (Camera.CFrame.Position - hrp.Position).Magnitude
-                    local sizeX = math.clamp(2000 / distance, 10, 150)
-                    local sizeY = math.clamp(3000 / distance, 15, 200)
-
-                    -- Render ESP Box Component
-                    if Config.ESP_Box then
-                        obj.Box.Size = Vector2.new(sizeX, sizeY)
-                        obj.Box.Position = Vector2.new(pos.X - sizeX / 2, pos.Y - sizeY / 2)
-                        obj.Box.Color = Config.ESP_Color
-                        obj.Box.Visible = true
-                    else
-                        obj.Box.Visible = false
-                    end
-
-                    -- Render ESP Line Component
-                    if Config.ESP_Line then
-                        if Config.LineOrigin == "Bottom" then
-                            obj.Line.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
-                        elseif Config.LineOrigin == "Center" then
-                            obj.Line.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-                        else
-                            obj.Line.From = Vector2.new(Mouse.X, Mouse.Y)
+local function startKillAura()
+    if killAuraConnection then return end
+    killAuraConnection = RunService.RenderStepped:Connect(function()
+        if not Config.KillAura.Enabled then return end
+        
+        local myRoot = getPart(LocalPlayer, "HumanoidRootPart")
+        if not myRoot then return end
+        
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and isAlive(plr) then
+                local targetRoot = getPart(plr, "HumanoidRootPart")
+                if targetRoot then
+                    local dist = (targetRoot.Position - myRoot.Position).Magnitude
+                    if dist < Config.KillAura.Radius then
+                        local humanoid = plr.Character:FindFirstChild("Humanoid")
+                        if humanoid and humanoid.Health > 0 then
+                            humanoid.Health = 0
+                            killCount = killCount + 1
+                            updateKillCounterDisplay()
                         end
-                        obj.Line.To = Vector2.new(pos.X, pos.Y)
-                        obj.Line.Color = Config.ESP_Color
-                        obj.Line.Visible = true
-                    else
-                        obj.Line.Visible = false
                     end
+                end
+            end
+        end
+    end)
+end
 
-                    -- Render ESP Name / Info Component
-                    if Config.ESP_Name then
-                        obj.Text.Position = Vector2.new(pos.X, (pos.Y - sizeY / 2) - 18)
-                        obj.Text.Text = string.format("%s [%d HP]", player.Name, math.floor(hum.Health))
-                        obj.Text.Visible = true
-                    else
-                        obj.Text.Visible = false
+local function stopKillAura()
+    if killAuraConnection then
+        killAuraConnection:Disconnect()
+        killAuraConnection = nil
+    end
+end
+
+-- ========== HITBOX EXPANDER ==========
+
+local function createHitbox(plr)
+    if not Config.HitboxExpander.Enabled then return end
+    
+    local char = plr.Character
+    if not char then return end
+    
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    
+    -- Hapus hitbox lama kalo ada
+    local oldHitbox = char:FindFirstChild("SUKiHitbox")
+    if oldHitbox then oldHitbox:Destroy() end
+    
+    local hitbox = Instance.new("Part")
+    hitbox.Size = Config.HitboxExpander.Size
+    hitbox.Transparency = Config.HitboxExpander.ShowBox and 0.5 or 1
+    hitbox.Color = Config.HitboxExpander.Color
+    hitbox.Material = Enum.Material.Neon
+    hitbox.Anchored = false
+    hitbox.CanCollide = false
+    hitbox.Name = "SUKiHitbox"
+    
+    local weld = Instance.new("WeldConstraint")
+    weld.Part0 = hitbox
+    weld.Part1 = root
+    weld.Parent = hitbox
+    
+    hitbox.Parent = char
+    HitboxBoxes[plr] = hitbox
+end
+
+local function removeAllHitboxes()
+    for plr, box in pairs(HitboxBoxes) do
+        if box and box.Parent then
+            box:Destroy()
+        end
+    end
+    HitboxBoxes = {}
+end
+
+local hitboxUpdaterConnection = nil
+
+local function startHitboxUpdater()
+    if hitboxUpdaterConnection then return end
+    hitboxUpdaterConnection = RunService.RenderStepped:Connect(function()
+        if not Config.HitboxExpander.Enabled then
+            removeAllHitboxes()
+            return
+        end
+        
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                if isAlive(plr) then
+                    if not HitboxBoxes[plr] or not HitboxBoxes[plr].Parent then
+                        createHitbox(plr)
                     end
                 else
-                    obj.Box.Visible = false
-                    obj.Line.Visible = false
-                    obj.Text.Visible = false
-                end
-            else
-                obj.Box.Visible = false
-                obj.Line.Visible = false
-                obj.Text.Visible = false
-            end
-        else
-            obj.Box.Visible = false
-            obj.Line.Visible = false
-            obj.Text.Visible = false
-        end
-    end
-end)
-
--- Auxiliary Thread for Physics-Based Exploits (NoClip / Attribute Modifiers)
-RunService.Heartbeat:Connect(function()
-    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
-        local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-        
-        -- Safe Attribute Alterations
-        if Config.WalkSpeedEnabled then hum.WalkSpeed = Config.WalkSpeedValue end
-        if Config.JumpPowerEnabled then hum.JumpPower = Config.JumpPowerValue end
-        
-        -- Advanced NoClip Processor
-        if Config.NoClip then
-            for _, child in pairs(LocalPlayer.Character:GetDescendants()) do
-                if child:IsA("BasePart") and child.CanCollide then
-                    child.CanCollide = false
+                    if HitboxBoxes[plr] then
+                        HitboxBoxes[plr]:Destroy()
+                        HitboxBoxes[plr] = nil
+                    end
                 end
             end
         end
+    end)
+end
+
+local function stopHitboxUpdater()
+    if hitboxUpdaterConnection then
+        hitboxUpdaterConnection:Disconnect()
+        hitboxUpdaterConnection = nil
     end
-end)
+    removeAllHitboxes()
+end
 
--- // CREATING EXTENDED UI TABS AND ELEMENTS
+-- ========== ESP (LIGHTWEIGHT) ==========
 
--- 🎯 COMBAT MANAGEMENT
-local CombatTab = Window:CreateTab("Combat Suite", 4483362458)
-CombatTab:CreateSection("Aimbot Parameters")
+local espBillboards = {}
 
-CombatTab:CreateToggle({
-   Name = "Master Aimbot Switch",
-   CurrentValue = false,
-   Callback = function(v) Config.Aimbot = v end,
-})
+local function createESP(plr)
+    if not Config.ESP.Enabled then return end
+    if plr == LocalPlayer then return end
+    
+    plr.CharacterAdded:Connect(function(char)
+        task.wait(0.5)
+        if not char then return end
+        if not Config.ESP.Enabled then return end
+        
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        
+        -- Hapus ESP lama
+        local oldESP = char:FindFirstChild("ESP_" .. plr.Name)
+        if oldESP then oldESP:Destroy() end
+        
+        local billboard = Instance.new("BillboardGui")
+        billboard.Name = "ESP_" .. plr.Name
+        billboard.Size = UDim2.new(0, 200, 0, 60)
+        billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+        billboard.AlwaysOnTop = true
+        billboard.Parent = char
+        
+        local frame = Instance.new("Frame")
+        frame.Size = UDim2.new(1, 0, 1, 0)
+        frame.BackgroundTransparency = 1
+        frame.Parent = billboard
+        
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Size = UDim2.new(1, 0, 0.4, 0)
+        nameLabel.Position = UDim2.new(0, 0, 0, 0)
+        nameLabel.Text = plr.Name
+        nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        nameLabel.TextStrokeTransparency = 0.3
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Font = Enum.Font.GothamBold
+        nameLabel.TextSize = 14
+        nameLabel.Parent = frame
+        
+        local distanceLabel = Instance.new("TextLabel")
+        distanceLabel.Size = UDim2.new(1, 0, 0.3, 0)
+        distanceLabel.Position = UDim2.new(0, 0, 0.4, 0)
+        distanceLabel.TextColor3 = Color3.fromRGB(255, 255, 0)
+        distanceLabel.BackgroundTransparency = 1
+        distanceLabel.Font = Enum.Font.Gotham
+        distanceLabel.TextSize = 12
+        distanceLabel.Parent = frame
+        
+        espBillboards[plr] = billboard
+        
+        local connection
+        connection = RunService.RenderStepped:Connect(function()
+            if not Config.ESP.Enabled then
+                if billboard then billboard:Destroy() end
+                if connection then connection:Disconnect() end
+                return
+            end
+            if not char or not char.Parent then
+                connection:Disconnect()
+                return
+            end
+            if root and LocalPlayer.Character then
+                local myRoot = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if myRoot then
+                    local dist = (root.Position - myRoot.Position).Magnitude
+                    distanceLabel.Text = math.floor(dist) .. " studs"
+                end
+            end
+        end)
+    end)
+end
 
-CombatTab:CreateSlider({
-   Name = "Lock Smoothness Level",
-   Range = {1, 20},
-   Increment = 1,
-   CurrentValue = 4,
-   Callback = function(v) Config.Smoothness = (21 - v) / 100 end, -- Inverts scaling safely
-})
+local function removeAllESP()
+    for plr, esp in pairs(espBillboards) do
+        if esp and esp.Parent then
+            esp:Destroy()
+        end
+    end
+    espBillboards = {}
+end
 
-CombatTab:CreateDropdown({
-   Name = "Target Component",
-   Options = {"Head", "HumanoidRootPart"},
-   CurrentOption = {"Head"},
-   MultipleOptions = false,
-   Callback = function(v) Config.AimbotPart = v[1] end,
-})
+local espUpdaterConnection = nil
 
-CombatTab:CreateToggle({
-   Name = "Wall Detection Engine",
-   CurrentValue = false,
-   Callback = function(v) Config.WallCheck = v end,
-})
+local function startESPUpdater()
+    if espUpdaterConnection then return end
+    
+    removeAllESP()
+    
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            createESP(plr)
+        end
+    end
+    
+    Players.PlayerAdded:Connect(function(plr)
+        if plr ~= LocalPlayer then
+            createESP(plr)
+        end
+    end)
+end
 
-CombatTab:CreateSection("Target Window (FOV)")
+local function stopESPUpdater()
+    if espUpdaterConnection then
+        espUpdaterConnection:Disconnect()
+        espUpdaterConnection = nil
+    end
+    removeAllESP()
+end
 
-CombatTab:CreateToggle({
-   Name = "Render FOV Ring",
-   CurrentValue = false,
-   Callback = function(v) Config.ShowFOV = v end,
-})
+-- ========== AUTO RUSUH (AUTO JUMP, SPRINT, SPIN) ==========
 
-CombatTab:CreateSlider({
-   Name = "Field Of View Scale",
-   Range = {30, 600},
-   Increment = 10,
-   CurrentValue = 150,
-   Callback = function(v) Config.FOV = v end,
-})
+local autoJumpConnection = nil
+local autoSpinConnection = nil
+local speedConnection = nil
 
-CombatTab:CreateColorPicker({
-    Name = "FOV Ring Vector Color",
-    Color = Color3.fromRGB(0, 255, 255),
-    Callback = function(color) Config.FOVColor = color end
-})
+local function startAutoRusuh()
+    -- Auto Jump
+    if Config.AutoRusuh.AutoJump and not autoJumpConnection then
+        autoJumpConnection = RunService.RenderStepped:Connect(function()
+            if not Config.AutoRusuh.AutoJump then return end
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+                local humanoid = LocalPlayer.Character.Humanoid
+                local state = humanoid:GetState()
+                if state ~= Enum.HumanoidStateType.Jumping and state ~= Enum.HumanoidStateType.Freefall then
+                    if tick() % 1.5 < 0.05 then
+                        humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                    end
+                end
+            end
+        end)
+    end
+    
+    -- Auto Spin
+    if Config.AutoRusuh.AutoSpin and not autoSpinConnection then
+        autoSpinConnection = RunService.RenderStepped:Connect(function()
+            if not Config.AutoRusuh.AutoSpin then return end
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+                local root = LocalPlayer.Character.HumanoidRootPart
+                root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(10), 0)
+            end
+        end)
+    end
+    
+    -- Auto Sprint + Speed
+    if Config.SpeedHack.Enabled and not speedConnection then
+        LocalPlayer.CharacterAdded:Connect(function(char)
+            task.wait(0.5)
+            if not Config.SpeedHack.Enabled then return end
+            local humanoid = char:FindFirstChild("Humanoid")
+            if humanoid then
+                humanoid.WalkSpeed = Config.SpeedHack.WalkSpeed
+                humanoid.JumpPower = Config.SpeedHack.JumpPower
+            end
+        end)
+        
+        if LocalPlayer.Character then
+            local humanoid = LocalPlayer.Character:FindFirstChild("Humanoid")
+            if humanoid then
+                humanoid.WalkSpeed = Config.SpeedHack.WalkSpeed
+                humanoid.JumpPower = Config.SpeedHack.JumpPower
+            end
+        end
+    end
+end
 
--- 👁️ VISUAL MANIPULATION
-local VisualTab = Window:CreateTab("Visual Suite", 4483362458)
-VisualTab:CreateSection("ESP Rasterizers")
+local function stopAutoRusuh()
+    if autoJumpConnection then
+        autoJumpConnection:Disconnect()
+        autoJumpConnection = nil
+    end
+    if autoSpinConnection then
+        autoSpinConnection:Disconnect()
+        autoSpinConnection = nil
+    end
+    -- Reset speed
+    if LocalPlayer.Character then
+        local humanoid = LocalPlayer.Character:FindFirstChild("Humanoid")
+        if humanoid then
+            humanoid.WalkSpeed = 16
+            humanoid.JumpPower = 50
+        end
+    end
+end
 
-VisualTab:CreateToggle({
-   Name = "Structured ESP Box",
-   CurrentValue = false,
-   Callback = function(v) Config.ESP_Box = v end,
-})
+-- ========== SPEED HACK ==========
 
-VisualTab:CreateToggle({
-   Name = "Tracer Line System",
-   CurrentValue = false,
-   Callback = function(v) Config.ESP_Line = v end,
-})
+local function applySpeedHack()
+    if not Config.SpeedHack.Enabled then return end
+    if LocalPlayer.Character then
+        local humanoid = LocalPlayer.Character:FindFirstChild("Humanoid")
+        if humanoid then
+            humanoid.WalkSpeed = Config.SpeedHack.WalkSpeed
+            humanoid.JumpPower = Config.SpeedHack.JumpPower
+        end
+    end
+end
 
-VisualTab:CreateDropdown({
-   Name = "Tracer Vector Origin",
-   Options = {"Bottom", "Center", "Mouse"},
-   CurrentOption = {"Bottom"},
-   MultipleOptions = false,
-   Callback = function(v) Config.LineOrigin = v[1] end,
-})
+local function resetSpeed()
+    if LocalPlayer.Character then
+        local humanoid = LocalPlayer.Character:FindFirstChild("Humanoid")
+        if humanoid then
+            humanoid.WalkSpeed = 16
+            humanoid.JumpPower = 50
+        end
+    end
+end
 
-VisualTab:CreateToggle({
-   Name = "Identity & Vital Tags",
-   CurrentValue = false,
-   Callback = function(v) Config.ESP_Name = v end,
-})
+-- ========== ANTI BAN ==========
 
-VisualTab:CreateColorPicker({
-    Name = "Global ESP Palette",
-    Color = Color3.fromRGB(255, 0, 100),
-    Callback = function(color) Config.ESP_Color = color end
-})
+local function antiBan()
+    if not Config.AntiBan.Enabled then return end
+    
+    pcall(function()
+        local logService = game:GetService("LogService")
+        spawn(function()
+            while wait(3) do
+                pcall(function()
+                    logService:Clear()
+                end)
+            end
+        end)
+    end)
+    
+    pcall(function()
+        local originalWarn = warn
+        warn = function(...) end
+        local originalPrint = print
+        print = function(...) end
+    end)
+end
 
--- ⚡ MOVEMENT SYSTEMS
-local MoveTab = Window:CreateTab("Movement Utilities", 4483362458)
-MoveTab:CreateSection("Velocity Vector Tweaks")
+-- ========== KILL COUNTER GUI ==========
 
-MoveTab:CreateToggle({
-   Name = "Override Velocity Speed",
-   CurrentValue = false,
-   Callback = function(v) Config.WalkSpeedEnabled = v end,
-})
+local killCounterLabel = nil
+local killCounterFrame = nil
 
-MoveTab:CreateSlider({
-   Name = "Custom WalkSpeed Target",
-   Range = {16, 250},
-   Increment = 2,
-   CurrentValue = 16,
-   Callback = function(v) Config.WalkSpeedValue = v end,
-})
+local function updateKillCounterDisplay()
+    if killCounterLabel then
+        killCounterLabel.Text = tostring(killCount)
+    end
+end
 
-MoveTab:CreateToggle({
-   Name = "Override Jump Impulse",
-   CurrentValue = false,
-   Callback = function(v) Config.JumpPowerEnabled = v end,
-})
+local function createKillCounter()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "KillCounterGUI"
+    screenGui.ResetOnSpawn = false
+    screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    
+    killCounterFrame = Instance.new("Frame")
+    killCounterFrame.Size = UDim2.new(0, 100, 0, 40)
+    killCounterFrame.Position = UDim2.new(0, 10, 1, -50)
+    killCounterFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    killCounterFrame.BackgroundTransparency = 0.4
+    killCounterFrame.BorderSizePixel = 0
+    killCounterFrame.Parent = screenGui
+    
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = killCounterFrame
+    
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0.5, 0)
+    title.Text = "💀 KILLS"
+    title.TextColor3 = Color3.fromRGB(255, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 10
+    title.Parent = killCounterFrame
+    
+    killCounterLabel = Instance.new("TextLabel")
+    killCounterLabel.Size = UDim2.new(1, 0, 0.5, 0)
+    killCounterLabel.Position = UDim2.new(0, 0, 0.5, 0)
+    killCounterLabel.Text = "0"
+    killCounterLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    killCounterLabel.BackgroundTransparency = 1
+    killCounterLabel.Font = Enum.Font.GothamBold
+    killCounterLabel.TextSize = 18
+    killCounterLabel.Parent = killCounterFrame
+end
 
-MoveTab:CreateSlider({
-   Name = "Custom JumpPower Target",
-   Range = {50, 350},
-   Increment = 5,
-   CurrentValue = 50,
-   Callback = function(v) Config.JumpPowerValue = v end,
-})
+-- ========== GUI TOGGLE (TOUCH FRIENDLY) ==========
 
-MoveTab:CreateSection("State Modifications")
-
-MoveTab:CreateToggle({
-   Name = "Phase-Through Solid Geometry (Noclip)",
-   CurrentValue = false,
-   Callback = function(v) Config.NoClip = v end,
-})
-
-MoveTab:CreateToggle({
-   Name = "Sub-Atmospheric Infinite Jump",
-   CurrentValue = false,
-   Callback = function(v) Config.InfiniteJump = v end,
-})
-
--- 🛠️ ENVIRONMENTAL MIXED
-local MiscTab = Window:CreateTab("Environment / Client", 4483362458)
-MiscTab:CreateSection("Lighting & Ambient Filters")
-
-MiscTab:CreateToggle({
-   Name = "Full Brightness (Force-Ambiance)",
-   CurrentValue = false,
-   Callback = function(v)
-       Config.FullBright = v
-       if v then
-           Lighting.Ambient = Color3.fromRGB(255, 255, 255)
-           Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
-       else
-           Lighting.Ambient = OriginalLighting.Ambient
-           Lighting.OutdoorAmbient = OriginalLighting.OutdoorAmbient
-       end
-   end,
-})
-
-MiscTab:CreateToggle({
-   Name = "Volumetric Atmospheric Strip (No Fog)",
-   CurrentValue = false,
-   Callback = function(v)
-       Config.NoFog = v
-       if v then
-           Lighting.FogEnd = 999999
-       else
-           Lighting.FogEnd = OriginalLighting.FogEnd
-       end
-   end,
-})
-
-MiscTab:CreateSection("Performance Optimization")
-
-MiscTab:CreateButton({
-   Name = "Purge Rendering Garbage (Lag Reducer)",
-   Callback = function()
-       for _, obj in pairs(workspace:GetDescendants()) do
-           if obj:IsA("BasePart") and (obj:IsA("MeshPart") or obj:IsA("UnionOperation")) and not obj.Parent:FindFirstChildOfClass("Humanoid") then
-               obj.Material = Enum.Material.SmoothPlastic
-               obj.CastShadow = false
-           end
-       end
-       Rayfield:Notify({Title = "Optimizer Engine", Content = "Client textures compressed successfully!", Duration = 3})
-   end,
-})
-
--- // SEND STARTUP NOTIFICATION FLAG
-Rayfield:Notify({
-   Title = "KUZE ENTERPRISE SYSTEMS V4",
-   Content = "Framework initialization successful. UI active.",
-   Duration = 6
-})
+local function createMobileGUI()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "SUKiLiarControl"
+    screenGui.ResetOnSpawn = false
+    screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    
+    -- Tombol utama (floating)
+    local mainBtn = Instance.new("ImageButton")
+    mainBtn.Size = UDim2.new(0, 65, 0, 65)
+    mainBtn.Position = UDim2.new(1, -80, 1, -80)
+    mainBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+    mainBtn.BackgroundTransparency = 0.15
+    mainBtn.Image = "rbxassetid://0"
+    mainBtn.Parent = screenGui
+    
+    local mainCorner = Instance.new("UICorner")
+    mainCorner.CornerRadius = UDim.new(1, 0)
+    mainCorner.Parent = mainBtn
+    
+    -- Label di tombol
+    local btnLabel = Instance.new("TextLabel")
+    btnLabel.Size = UDim2.new(1, 0, 1, 0)
+    btnLabel.Text = "⚡"
+    btnLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btnLabel.TextSize = 30
+    btnLabel.BackgroundTransparency = 1
+    btnLabel.Parent = mainBtn
+    
+    -- Menu panel
+    local menu = Instance.new("Frame")
+    menu.Size = UDim2.new(0, 220, 0, 420)
+    menu.Position = UDim2.new(1, -240, 1, -440)
+    menu.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+    menu.BackgroundTransparency = 0.1
+    menu.Visible = false
+    menu.Parent = screenGui
+    
+    local menuCorner = Instance.new("UICorner")
+    menuCorner.CornerRadius
